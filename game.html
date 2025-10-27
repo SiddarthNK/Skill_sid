@@ -1,0 +1,560 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Spidey Jump — Building Runner</title>
+  <style>
+    :root{
+      --ui-bg: rgba(255,255,255,0.9);
+      --accent: #ff3b3b;
+      --text: #222;
+      --glass: rgba(255,255,255,0.08);
+    }
+    *{box-sizing:border-box;font-family:Inter, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial}
+    html,body{height:100%;margin:0;background:#87CEEB}
+    .wrap{display:flex;flex-direction:column;align-items:center;padding:18px;gap:12px}
+    header{width:100%;max-width:1100px;display:flex;justify-content:space-between;align-items:center}
+    .brand{display:flex;align-items:center;gap:12px}
+    .logo{width:52px;height:52px;border-radius:12px;background:linear-gradient(135deg,#ff4d4d,#ff9a9a);display:flex;align-items:center;justify-content:center;color:white;font-weight:700;font-size:20px}
+    h1{margin:0;font-size:18px;color:var(--text)}
+    .controls{display:flex;gap:8px;align-items:center}
+    button, .toggle{background:var(--ui-bg);border:1px solid rgba(0,0,0,0.06);padding:8px 12px;border-radius:10px;cursor:pointer}
+    button:hover{transform:translateY(-2px)}
+
+    .hud{display:flex;gap:8px;align-items:center}
+    .chip{background:var(--glass);padding:8px 12px;border-radius:10px;color:var(--text);display:flex;gap:8px;align-items:center}
+
+    .game-area{width:100%;max-width:1100px;background:linear-gradient(#87CEEB 0%, #bde1ff 60%);border-radius:14px;overflow:hidden;box-shadow:0 10px 30px rgba(11,22,40,0.12);position:relative}
+    canvas{display:block;width:100%;height:520px}
+
+    .overlay{position:absolute;inset:12px;pointer-events:none;display:flex;justify-content:space-between;align-items:flex-start}
+    .left-ui{display:flex;flex-direction:column;gap:8px}
+    .center-ui{pointer-events:auto;display:flex;gap:8px}
+
+    .big-btn{padding:10px 16px;border-radius:12px;background:linear-gradient(90deg,#ff5a5a,#ff2d8a);color:white;border:none;font-weight:600}
+    .small{padding:6px 10px}
+
+    .footer-instructions{padding:12px;max-width:1100px;color:#444;font-size:13px}
+
+    .mode-toggle{display:inline-flex;align-items:center;gap:8px}
+    .mode-toggle input{display:none}
+    .mode-toggle .switch{width:58px;height:30px;border-radius:18px;background:#2b2b2b;position:relative;padding:4px}
+    .knob{width:22px;height:22px;border-radius:50%;background:#fff;position:absolute;left:4px;top:4px;transition:all .22s}
+    .mode-toggle input:checked + .switch{background:linear-gradient(90deg,#ffdc6b,#ffd17a)}
+    .mode-toggle input:checked + .switch .knob{left:32px}
+
+    .msg{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);background:rgba(0,0,0,0.6);color:white;padding:18px 22px;border-radius:12px;font-size:18px;pointer-events:auto}
+
+    /* responsive */
+    @media (max-width:720px){canvas{height:420px} .logo{width:44px;height:44px}}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div class="brand">
+        <div class="logo">SP</div>
+        <div>
+          <h1>Spidey Jump</h1>
+          <div style="font-size:12px;color:#666">Jump building to building — morning & night modes</div>
+        </div>
+      </div>
+
+      <div class="controls">
+        <div class="hud">
+          <div class="chip">Score: <span id="score">0</span></div>
+          <div class="chip">Lives: <span id="lives">3</span></div>
+          <div class="chip">Speed: <span id="speed">1.0x</span></div>
+        </div>
+
+        <div class="mode-toggle" title="Toggle morning / night">
+          <label style="display:flex;align-items:center;gap:8px">
+            <input id="modeCheckbox" type="checkbox">
+            <div class="switch"><div class="knob"></div></div>
+          </label>
+        </div>
+
+        <div style="width:8px"></div>
+        <button id="startBtn" class="big-btn">Start</button>
+      </div>
+    </header>
+
+    <div class="game-area" id="gameArea">
+      <canvas id="gameCanvas" width="1100" height="520"></canvas>
+      <div class="overlay">
+        <div class="left-ui">
+          <div class="chip">High Score: <span id="highscore">0</span></div>
+        </div>
+        <div class="center-ui">
+          <div class="chip" style="background:linear-gradient(90deg,#fff8e6,#fff);">Press Space / ↑ to jump</div>
+        </div>
+      </div>
+      <div id="message" class="msg" style="display:none;">Paused</div>
+    </div>
+
+    <div class="footer-instructions">Controls: Space or Up arrow to jump. P to pause. Toggle switch for morning/night. Avoid obstacles and gaps. Built with canvas — no external assets.</div>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/three@0.153.0/build/three.min.js"></script>
+  <script>
+    // Core variables
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    let width = canvas.width;
+    let height = canvas.height;
+
+    // UI elements
+    const scoreEl = document.getElementById('score');
+    const livesEl = document.getElementById('lives');
+    const speedEl = document.getElementById('speed');
+    const highEl = document.getElementById('highscore');
+    const startBtn = document.getElementById('startBtn');
+    const msg = document.getElementById('message');
+    const modeCheckbox = document.getElementById('modeCheckbox');
+
+    // Game state
+    let running = false;
+    let paused = false;
+    let modeNight = false; // morning = false, night = true
+    let waitingForJump = true; // new state: true = world paused on building
+
+    // Player
+    const player = {
+      x: 160,
+      y: 0,
+      w: 36,
+      h: 48,
+      vy: 0,
+      onGround: false,
+      color: '#e33',
+      score: 0,
+      lives: 3
+    };
+
+    // World
+    let buildings = [];
+    let obstacles = [];
+    let speed = 1.0; // world scroll speed multiplier (fixed)
+    let distance = 0;
+    let highScore = localStorage.getItem('spidey_high') || 0;
+    highEl.textContent = highScore;
+
+    // Constants
+    const gravity = 0.9;
+    const jumpPower = 15;
+
+    // Utility
+    function rand(a,b){return Math.random()*(b-a)+a}
+
+    // Resize handling (keeps canvas actual pixels intact but scales via CSS)
+    function adjustCanvas(){
+      const container = document.getElementById('gameArea');
+      const rect = container.getBoundingClientRect();
+      const ratio = rect.width / 1100;
+      canvas.style.width = rect.width + 'px';
+      canvas.style.height = Math.max(360, Math.floor(520 * ratio)) + 'px';
+    }
+    window.addEventListener('resize', adjustCanvas);
+    adjustCanvas();
+
+    // Initialize level
+    function resetLevel(){
+      buildings = [];
+      obstacles = [];
+      distance = 0;
+      speed = 1.0;
+      player.score = 0;
+      player.lives = 3;
+      player.vy = 0;
+      player.onGround = false;
+      waitingForJump = true;
+
+      // create initial strip of buildings
+      let x = -30;
+      while(x < width + 400){
+        const w = rand(140, 320);
+        const h = rand(120, 320);
+        const gap = rand(40, 160);
+        buildings.push(makeBuilding(x, w, h));
+        x += w + gap;
+      }
+
+      // position player on first building
+      const b0 = buildings[0];
+      player.x = (b0.x + 20);
+      player.y = b0.top - player.h;
+    }
+
+    function makeBuilding(x,w,h){
+      const b = {
+        x: x,
+        w: w,
+        h: h,
+        top: height - h,
+        windows: []
+      };
+      // add window pattern
+      const cols = Math.max(1, Math.floor(w/36));
+      const rows = Math.max(2, Math.floor(h/40));
+      for(let r=0;r<rows;r++){
+        for(let c=0;c<cols;c++){
+          const lw = 18, lh=12;
+          const px = x + 10 + c*(Math.floor(w/cols));
+          const py = b.top + 10 + r*(Math.floor(h/rows));
+          if(py + lh < height - 10) b.windows.push({x:px,y:py,w:lw,h:lh});
+        }
+      }
+      return b;
+    }
+
+    // Spawn obstacles on some buildings
+    function maybeSpawnObstacle(b){
+      if(Math.random() < 0.25){
+        const type = Math.random() < 0.5 ? 'antenna' : 'bird';
+        const x = b.x + rand(20, b.w - 60);
+        const y = b.top - (type==='bird'? 60 : 0);
+        obstacles.push({x, y, w: (type==='bird'? 34:10), h:(type==='bird'?24:60), type, speed: type==='bird' ? -2 - Math.random()*2 : 0});
+      }
+    }
+
+    // Draw background depending on mode
+    function drawBackground(){
+      if(modeNight){
+        // night gradient
+        const g = ctx.createLinearGradient(0,0,0,height);
+        g.addColorStop(0,'#0b2541');
+        g.addColorStop(1,'#071327');
+        ctx.fillStyle = g;
+        ctx.fillRect(0,0,width,height);
+
+        // moon
+        ctx.beginPath();ctx.fillStyle='#f7f4d9';ctx.arc(width-90,80,34,0,Math.PI*2);ctx.fill();
+
+        // stars
+        for(let i=0;i<60;i++){
+          const sx = (i*57)%width + (i*13)%20;
+          const sy = (i*31)%150 + 30;
+          ctx.fillStyle = 'rgba(255,255,255,'+ (0.6*Math.random()).toFixed(2) +')';
+          ctx.fillRect(sx,sy,Math.random()*2+0.5,Math.random()*2+0.5);
+        }
+      } else {
+        // morning
+        const g = ctx.createLinearGradient(0,0,0,height);
+        g.addColorStop(0,'#ffefd5');
+        g.addColorStop(0.4,'#87CEEB');
+        g.addColorStop(1,'#bde1ff');
+        ctx.fillStyle = g;
+        ctx.fillRect(0,0,width,height);
+
+        // sun
+        const sx = 90, sy = 80;
+        ctx.beginPath();ctx.fillStyle='rgba(255,210,70,0.95)';ctx.arc(sx,sy,42,0,Math.PI*2);ctx.fill();
+      }
+    }
+
+    // Draw buildings
+    function drawBuildings(){
+      for(const b of buildings){
+        // building base
+        ctx.fillStyle = modeNight ? '#1b2733' : '#5b6b82';
+        ctx.fillRect(b.x, b.top, b.w, b.h);
+        // windows
+        for(const w of b.windows){
+          ctx.fillStyle = (modeNight ? (Math.random()<0.5? '#ffd97a':'#ffe9b8') : '#dbe9ff');
+          ctx.fillRect(w.x, w.y, w.w, w.h);
+        }
+        // rooftop detail
+        ctx.fillStyle = 'rgba(0,0,0,0.12)';
+        ctx.fillRect(b.x, b.top-6, b.w, 6);
+      }
+    }
+
+    // Draw player (simple stylized spidey)
+    function drawPlayer(){
+      const px = player.x;
+      const py = player.y;
+      // body
+      ctx.fillStyle = '#d22';
+      roundRect(ctx, px, py, player.w, player.h, 8, true, false);
+      // eyes
+      ctx.fillStyle = '#fff';
+      ctx.beginPath();ctx.ellipse(px+player.w*0.28, py+player.h*0.28, 6, 10, -0.5,0,Math.PI*2);ctx.fill();
+      ctx.beginPath();ctx.ellipse(px+player.w*0.72, py+player.h*0.28, 6, 10, 0.5,0,Math.PI*2);ctx.fill();
+      // spider-web lines
+      ctx.strokeStyle = '#510000';ctx.lineWidth=1.2;
+      ctx.beginPath();ctx.moveTo(px+player.w/2,py+10);ctx.lineTo(px+player.w/2,py+player.h-6);ctx.stroke();
+      ctx.beginPath();ctx.moveTo(px+6,py+12);ctx.quadraticCurveTo(px+player.w/2,py+22,px+player.w-6,py+12);ctx.stroke();
+    }
+
+    // helper rounded rect
+    function roundRect(ctx,x,y,w,h,r,fill,stroke){
+      if(typeof r === 'undefined') r=5;
+      ctx.beginPath();
+      ctx.moveTo(x+r,y);
+      ctx.arcTo(x+w,y,x+w,y+h,r);
+      ctx.arcTo(x+w,y+h,x,y+h,r);
+      ctx.arcTo(x,y+h,x,y,r);
+      ctx.arcTo(x,y,x+w,y,r);
+      ctx.closePath();
+      if(fill) ctx.fill();
+      if(stroke) ctx.stroke();
+    }
+
+    // draw obstacles
+    function drawObstacles(){
+      for(const o of obstacles){
+        if(o.type==='antenna'){
+          ctx.fillStyle = '#333';
+          ctx.fillRect(o.x, o.y - 18, 4, 18);
+          ctx.beginPath();ctx.fillStyle='#999';ctx.arc(o.x+2, o.y - 22, 6, 0, Math.PI*2);ctx.fill();
+        } else if(o.type==='bird'){
+          ctx.save();ctx.translate(o.x, o.y);
+          ctx.fillStyle = '#222';ctx.beginPath();ctx.ellipse(0,0,16,10,0,0,Math.PI*2);ctx.fill();
+          ctx.fillStyle='#111';ctx.beginPath();ctx.moveTo(-6,0);ctx.quadraticCurveTo(-18,-8,-30,-2);ctx.fill();
+          ctx.restore();
+        }
+      }
+    }
+
+    // main update
+    function update(){
+      if(!running || paused) return;
+
+      // Only move world if not waiting for jump
+      const delta = waitingForJump ? 0 : speed;
+      if (!waitingForJump) {
+        distance += delta;
+        player.score = Math.floor(distance/10);
+        scoreEl.textContent = player.score;
+      }
+      speedEl.textContent = '0.5x'; // always show 0.5x
+
+      // advance buildings left
+      for(const b of buildings){
+        b.x -= delta;
+        b.top = height - b.h;
+        // update windows x positions
+        for(const w of b.windows) w.x -= delta;
+      }
+
+      // spawn new buildings if needed
+      const last = buildings[buildings.length-1];
+      if(last.x + last.w < width + 200){
+        const w = rand(140, 320);
+        const h = rand(120, 320);
+        const gap = rand(40, 160);
+        const nx = last.x + last.w + gap;
+        const nb = makeBuilding(nx, w, h);
+        buildings.push(nb);
+        maybeSpawnObstacle(nb);
+      }
+
+      // remove offscreen
+      while(buildings.length && buildings[0].x + buildings[0].w < -200){
+        buildings.shift();
+      }
+
+      // update obstacles
+      for(const o of obstacles){
+        o.x -= delta;
+        if(o.speed) o.x += o.speed; // birds fly
+      }
+      obstacles = obstacles.filter(o => o.x + o.w > -200 && o.x < width + 200);
+
+      // physics
+      if (!waitingForJump) {
+        player.vy += gravity;
+        player.y += player.vy;
+      }
+
+      // find building under player center
+      const cx = player.x + player.w/2;
+      let standing = false;
+      for(const b of buildings){
+        if(cx >= b.x && cx <= b.x + b.w){
+          const top = b.top;
+          if(player.y + player.h >= top && player.y + player.h <= top + 32 && player.vy >= 0){
+            player.y = top - player.h;
+            player.vy = 0;
+            standing = true;
+            break;
+          }
+        }
+      }
+      player.onGround = standing;
+
+      // If landed, pause world until next jump
+      if (player.onGround && !waitingForJump) {
+        waitingForJump = true;
+      }
+
+      // if falls below canvas, lose life and respawn
+      if(player.y > height + 80){
+        loseLife();
+      }
+
+      // collisions with obstacles
+      for(const o of obstacles){
+        if(rectsOverlap(player.x, player.y, player.w, player.h, o.x, o.y - (o.type==='antenna'?18:12), o.w, o.h)){
+          // hit
+          hitObstacle(o);
+        }
+      }
+
+    }
+
+    function rectsOverlap(x1,y1,w1,h1,x2,y2,w2,h2){
+      return x1 < x2 + w2 && x1 + w1 > x2 && y1 < y2 + h2 && y1 + h1 > y2;
+    }
+
+    function hitObstacle(o){
+      // simple invulnerability cooldown could be added; for now remove obstacle and punish
+      const idx = obstacles.indexOf(o);
+      if(idx>=0) obstacles.splice(idx,1);
+      loseLife();
+    }
+
+    function loseLife(){
+      player.lives -= 1;
+      livesEl.textContent = player.lives;
+      showMessage('Ouch! Lives left: '+player.lives, 1200);
+      if(player.lives <= 0){
+        endGame();
+        return;
+      }
+      const b = buildings.find(b=>b.x + b.w > 120) || buildings[0];
+      player.x = b.x + 20;
+      player.y = b.top - player.h - 2;
+      player.vy = 0;
+      waitingForJump = true;
+    }
+
+    function endGame(){
+      running = false;
+      msg.style.display = 'block';
+      msg.textContent = 'Game Over — Score: ' + player.score;
+      // highscore save
+      if(player.score > highScore){
+        highScore = player.score;localStorage.setItem('spidey_high', highScore);highEl.textContent = highScore;
+      }
+      startBtn.textContent = 'Restart';
+      showMessage('Game Over — click Restart', 99999);
+    }
+
+    // Render
+    function render(){
+      // clear
+      ctx.clearRect(0,0,width,height);
+      // background
+      drawBackground();
+      // buildings
+      drawBuildings();
+      // obstacles
+      drawObstacles();
+      // player
+      drawPlayer();
+
+      // HUD mini on canvas (optional)
+      requestAnimationFrame(loop);
+    }
+
+    // main loop separation to ensure update runs before render
+    function loop(){
+      if(!running) return;
+      update();
+      // sync logical canvas size
+      width = canvas.width;
+      height = canvas.height;
+      render();
+    }
+
+    // Input handling
+    let keyState = {};
+    window.addEventListener('keydown', (e)=>{
+      if(e.code === 'Space' || e.code === 'ArrowUp'){
+        e.preventDefault();
+        if(!running) startGame();
+        if(player.onGround && waitingForJump){
+          player.vy = -jumpPower;
+          player.onGround = false;
+          waitingForJump = false;
+        }
+      }
+      if(e.key === 'p' || e.key === 'P'){
+        togglePause();
+      }
+    });
+
+    // basic mouse control for mobile: tap to jump
+    canvas.addEventListener('pointerdown',(e)=>{
+      if(!running) startGame();
+      if(player.onGround && waitingForJump){
+        player.vy = -jumpPower;
+        player.onGround = false;
+        waitingForJump = false;
+      }
+    });
+
+    // start/pause
+    startBtn.addEventListener('click', ()=>{
+      if(running) { paused = !paused; showMessage(paused ? 'Paused' : 'Resumed', 1000); }
+      else startGame();
+    });
+
+    function startGame(){
+      resetLevel();
+      running = true; paused = false;
+      startBtn.textContent = 'Pause';
+      msg.style.display = 'none';
+      waitingForJump = true;
+      requestAnimationFrame(loop);
+    }
+
+    function togglePause(){
+      if(!running) return;
+      paused = !paused;
+      showMessage(paused ? 'Paused' : 'Resumed', 900);
+      if(!paused) requestAnimationFrame(loop);
+    }
+
+    function showMessage(txt, ms=1000){
+      msg.style.display = 'block';
+      msg.textContent = txt;
+      if(ms>0){ setTimeout(()=>{ if(!paused) msg.style.display = 'none'; }, ms); }
+    }
+
+    // night/morning toggle
+    modeCheckbox.addEventListener('change', (e)=>{
+      modeNight = e.target.checked;
+      // small flourish
+      showMessage(modeNight ? 'Night mode' : 'Morning mode', 900);
+    });
+
+    // small game loop refresher even when paused, to maintain minimal animation (e.g., particles)
+    setInterval(()=>{
+      if(!running) return;
+      if(!paused) {
+        // continue loop
+        requestAnimationFrame(loop);
+      }
+    }, 1000/30);
+
+    // persist high score display
+    function loadHigh(){ highScore = localStorage.getItem('spidey_high') || 0; highEl.textContent = highScore; }
+    loadHigh();
+
+    // initial message
+    showMessage('Press Start or Space to begin', 3000);
+
+    // Ensure canvas logical size matches attributes
+    function fitCanvas(){
+      // keep original internal resolution
+      canvas.width = 1100; canvas.height = 520;
+      width = canvas.width; height = canvas.height;
+    }
+    fitCanvas();
+
+  </script>
+</body>
+</html>
